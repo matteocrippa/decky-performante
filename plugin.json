@@ -1,0 +1,19 @@
+{
+  "name": "DeckPilot",
+  "author": "Matteo Crippa",
+  "flags": [
+    "_root"
+  ],
+  "api_version": 1,
+  "publish": {
+    "tags": [
+      "performance",
+      "battery",
+      "tdp",
+      "power",
+      "steam-deck"
+    ],
+    "description": "Automatic power and performance orchestration per game and power state.",
+    "image": "https://opengraph.githubassets.com/1/matteocrippa/decky-performante"
+  }
+}

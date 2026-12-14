@@ -1,0 +1,56 @@
+lib-cov
+*.seed
+*.log
+*.csv
+*.dat
+*.out
+*.pid
+*.gz
+*.swp
+
+pids
+logs
+results
+tmp
+
+# Coverage reports
+coverage
+
+# dotenv environment variables file
+.env
+
+# Dependency directory
+node_modules
+bower_components
+
+# Editors
+.idea
+*.iml
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Build outputs
+dist/
+
+__pycache__/
+
+# venv
+.venv/
+venv/
+
+# VSCode local settings
+.vscode/settings.json
+
+# Packaging output
+out/
+out/*
+
+# CLI tools
+cli/
+cli/*
+cli/decky
+
+# loader-provided at runtime; do not commit
+decky_plugin.py
