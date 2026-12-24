@@ -731,13 +731,15 @@ class Orchestrator:
                 if not enabled and not manual_enabled and phase in {"idle", "error", "idle_no_game"}:
                     return
                 sleep_s = LIVE_EVAL_INTERVAL_SECONDS
+                wake_task = asyncio.create_task(self._wake_event.wait())
                 try:
-                    await asyncio.wait_for(self._wake_event.wait(), timeout=sleep_s)
-                except asyncio.TimeoutError:
-                    pass
+                    await asyncio.wait({wake_task}, timeout=sleep_s)
                 finally:
                     # Clear after wait so wakes during _tick() are not lost.
                     self._wake_event.clear()
+                    if not wake_task.done():
+                        wake_task.cancel()
+                        await asyncio.gather(wake_task, return_exceptions=True)
         except asyncio.CancelledError:
             return
         except Exception as e:
