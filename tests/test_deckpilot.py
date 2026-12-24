@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "py_modules"))
 
 import deckpilot.orchestrator as orch  # noqa: E402
+import deckpilot.power as power_mod  # noqa: E402
 from deckpilot.orchestrator import Orchestrator  # noqa: E402
 from deckpilot.persistence import SettingsStore  # noqa: E402
 from deckpilot.power import PowerApplyResult  # noqa: E402
@@ -342,6 +343,104 @@ class SettingsTests(unittest.TestCase):
             for index in range(120):
                 store.set_profile(f"k{index}", {"tdp_w": 10, "updated_at": index})
             self.assertLessEqual(len(store.list_profiles()), 100)
+
+
+class PowerControllerTests(unittest.TestCase):
+    def test_deck_hardware_detection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dmi = Path(directory)
+            (dmi / "board_vendor").write_text("Valve", encoding="utf-8")
+            (dmi / "sys_vendor").write_text("Valve", encoding="utf-8")
+            (dmi / "product_name").write_text("Jupiter", encoding="utf-8")
+            self.assertTrue(power_mod.is_deck_hardware(dmi))
+            (dmi / "product_name").write_text("Galileo", encoding="utf-8")
+            self.assertTrue(power_mod.is_deck_hardware(dmi))
+            (dmi / "board_vendor").write_text("ASUSTeK COMPUTER INC.", encoding="utf-8")
+            (dmi / "sys_vendor").write_text("ASUSTeK COMPUTER INC.", encoding="utf-8")
+            (dmi / "product_name").write_text("ROG Ally RC71L", encoding="utf-8")
+            self.assertFalse(power_mod.is_deck_hardware(dmi))
+        self.assertFalse(power_mod.is_deck_hardware(Path("/nonexistent-dmi-root")))
+
+    def test_discover_cap_paths_single_card_prefers_power1(self):
+        with tempfile.TemporaryDirectory() as directory:
+            drm = Path(directory)
+            card0_hwmon = drm / "card0" / "device" / "hwmon" / "hwmon0"
+            card0_hwmon.mkdir(parents=True)
+            (card0_hwmon / "power1_cap").write_text("15000000", encoding="utf-8")
+            (card0_hwmon / "power2_cap").write_text("15000000", encoding="utf-8")
+            card1_hwmon = drm / "card1" / "device" / "hwmon" / "hwmon1"
+            card1_hwmon.mkdir(parents=True)
+            (card1_hwmon / "power1_cap").write_text("15000000", encoding="utf-8")
+            (drm / "card0-eDP-1").mkdir()
+            self.assertEqual(power_mod._discover_cap_paths(drm), [card0_hwmon / "power1_cap"])
+        with tempfile.TemporaryDirectory() as directory:
+            drm = Path(directory)
+            hwmon = drm / "card0" / "device" / "hwmon" / "hwmon0"
+            hwmon.mkdir(parents=True)
+            (hwmon / "power2_cap").write_text("15000000", encoding="utf-8")
+            self.assertEqual(power_mod._discover_cap_paths(drm), [hwmon / "power2_cap"])
+
+    def test_power_controller_clamps_to_node_limits_and_restores(self):
+        with tempfile.TemporaryDirectory() as directory:
+            device = Path(directory) / "card0" / "device"
+            hwmon = device / "hwmon" / "hwmon0"
+            hwmon.mkdir(parents=True)
+            cap = hwmon / "power1_cap"
+            cap.write_text("20000000", encoding="utf-8")
+            (hwmon / "power1_cap_min").write_text("5000000", encoding="utf-8")
+            (hwmon / "power1_cap_max").write_text("28000000", encoding="utf-8")
+            gpu_level = device / "power_dpm_force_performance_level"
+            gpu_level.write_text("auto", encoding="utf-8")
+
+            original_deck = power_mod.is_deck_hardware
+            original_discover = power_mod._discover_cap_paths
+            original_cache = power_mod._POWER_CAP_CACHE
+            power_mod.is_deck_hardware = lambda dmi_root=None: True
+            power_mod._discover_cap_paths = lambda drm_root=None: [cap]
+            power_mod._POWER_CAP_CACHE = None
+            try:
+                controller = power_mod.PowerController()
+
+                result = controller.apply_tdp(15.0, floor_w=4.0, ceiling_w=30.0)
+                self.assertTrue(result.ok)
+                self.assertAlmostEqual(result.applied_tdp_w, 15.0)
+                self.assertEqual(cap.read_text(encoding="utf-8").strip(), "15000000")
+
+                low = controller.apply_tdp(3.0, floor_w=3.0, ceiling_w=30.0)
+                self.assertTrue(low.ok)
+                self.assertAlmostEqual(low.applied_tdp_w, 5.0)
+                self.assertEqual(cap.read_text(encoding="utf-8").strip(), "5000000")
+
+                high = controller.apply_tdp(30.0, floor_w=3.0, ceiling_w=30.0)
+                self.assertTrue(high.ok)
+                self.assertAlmostEqual(high.applied_tdp_w, 28.0)
+                self.assertEqual(cap.read_text(encoding="utf-8").strip(), "28000000")
+
+                restore = controller.restore_defaults()
+                self.assertTrue(restore.ok)
+                self.assertEqual(cap.read_text(encoding="utf-8").strip(), "20000000")
+                self.assertEqual(gpu_level.read_text(encoding="utf-8").strip(), "auto")
+            finally:
+                power_mod.is_deck_hardware = original_deck
+                power_mod._discover_cap_paths = original_discover
+                power_mod._POWER_CAP_CACHE = original_cache
+
+    def test_power_controller_refuses_non_deck(self):
+        original_deck = power_mod.is_deck_hardware
+        original_cache = power_mod._POWER_CAP_CACHE
+        power_mod.is_deck_hardware = lambda dmi_root=None: False
+        power_mod._POWER_CAP_CACHE = None
+        try:
+            controller = power_mod.PowerController()
+            result = controller.apply_tdp(15.0, floor_w=4.0, ceiling_w=30.0)
+            self.assertFalse(result.ok)
+            self.assertEqual(result.method, "unsupported_hardware")
+            capabilities = controller.capabilities()
+            self.assertFalse(capabilities["is_deck_hardware"])
+            self.assertFalse(capabilities["can_write_sysfs_caps"])
+        finally:
+            power_mod.is_deck_hardware = original_deck
+            power_mod._POWER_CAP_CACHE = original_cache
 
 
 class OrchestratorTests(unittest.TestCase):

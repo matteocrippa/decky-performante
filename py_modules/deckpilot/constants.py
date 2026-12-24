@@ -40,7 +40,7 @@ SETTINGS_FILENAME = "settings.json"
 
 POWER_SUPPLY_ROOT = "/sys/class/power_supply"
 AMDGPU_HWMON_ROOT = "/sys/class/drm"
-GPU_CLOCK_LEVEL_PATH = "/sys/class/drm/card0/device/power_dpm_force_performance_level"
+DMI_ID_ROOT = "/sys/class/dmi/id"
 
 
 @dataclass(frozen=True)
