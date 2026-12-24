@@ -73,6 +73,7 @@ class Tuner:
         cancel_check: Callable[[], bool],
         emit_progress: Callable[[dict], None],
     ) -> TuneResult:
+        self.telemetry.refresh_if_stale()
         target = int(target_fps or settings.get("target_fps") or DEFAULT_TARGET_FPS)
         floor_w, ceiling_w = self._bounds_for_context(settings, power_source)
         profile = self.profile_for_settings(settings)

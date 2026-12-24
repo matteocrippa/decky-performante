@@ -4,6 +4,7 @@ import asyncio
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -182,6 +183,85 @@ class TelemetryTests(unittest.TestCase):
             bad.write_text("not telemetry\n", encoding="utf-8")
             self.assertEqual(discover_telemetry_file(directory, "auto", 60), str(good))
 
+    def _sample_while_appending(self, provider, path, rows=50, target_fps=60):
+        async def scenario():
+            async def writer():
+                with path.open("a", encoding="utf-8") as handle:
+                    for _ in range(rows):
+                        handle.write("58.8,17.0\n")
+                        handle.flush()
+                        await asyncio.sleep(0.01)
+
+            window, _ = await asyncio.gather(
+                provider.sample_window(
+                    target_fps,
+                    settle_seconds=0,
+                    sample_seconds=0.8,
+                    cancel_check=lambda: False,
+                ),
+                writer(),
+            )
+            return window
+
+        return asyncio.run(scenario())
+
+    def test_provider_rediscovers_new_session_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            old_path = Path(directory) / "session_old.jsonl"
+            old_path.write_text('{"frametime_ms":16.6}\n', encoding="utf-8")
+            old_ts = time.time() - 120
+            os.utime(old_path, (old_ts, old_ts))
+
+            provider = TelemetryProvider({
+                "telemetry_enabled": True,
+                "telemetry_path": directory,
+                "telemetry_format": "auto",
+                "telemetry_stale_seconds": 1,
+            })
+            provider.probe()
+            self.assertIsNotNone(provider._reader)
+            self.assertEqual(str(provider._reader.path), str(old_path))
+
+            new_path = Path(directory) / "session_new.csv"
+            new_path.write_text("fps,frametime\n", encoding="utf-8")
+            window = self._sample_while_appending(provider, new_path)
+            try:
+                self.assertTrue(window.valid)
+                self.assertGreaterEqual(window.sample_count, 30)
+                self.assertEqual(window.source, "mangohud")
+                self.assertIsNotNone(provider._reader)
+                self.assertEqual(str(provider._reader.path), str(new_path))
+                self.assertEqual(provider.state.path, str(new_path))
+                self.assertEqual(provider.status()["path"], str(new_path))
+            finally:
+                if provider._reader:
+                    provider._reader.close()
+
+    def test_provider_recovers_from_limited_when_file_appears(self):
+        with tempfile.TemporaryDirectory() as directory:
+            provider = TelemetryProvider({
+                "telemetry_enabled": True,
+                "telemetry_path": directory,
+                "telemetry_format": "mangohud_csv",
+                "telemetry_stale_seconds": 1,
+            })
+            provider.probe()
+            self.assertFalse(provider.state.available)
+            self.assertIsNone(provider._reader)
+
+            new_path = Path(directory) / "session.csv"
+            new_path.write_text("fps,frametime\n", encoding="utf-8")
+            window = self._sample_while_appending(provider, new_path)
+            try:
+                self.assertTrue(window.valid)
+                self.assertIsNotNone(provider._reader)
+                self.assertEqual(str(provider._reader.path), str(new_path))
+                self.assertTrue(provider.state.available)
+                self.assertEqual(provider.state.mode, "frametime")
+            finally:
+                if provider._reader:
+                    provider._reader.close()
+
     def test_analyze_frametimes(self):
         samples = [16.6] * 40
         window = analyze_frametimes_ms(samples, 60)
@@ -298,6 +378,48 @@ class OrchestratorTests(unittest.TestCase):
                     await orchestrator.set_manual_mode(True)
                     self.assertEqual(orchestrator.state.applied_tdp_w, 15.0)
 
+                    await orchestrator.stop()
+                finally:
+                    orch.build_context_snapshot = original
+
+        asyncio.run(run())
+
+    def test_manual_pin_waits_for_running_game(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as directory:
+                settings = SettingsStore(directory)
+                orchestrator = Orchestrator(settings, noop_emit)
+                fake_power = FakePower()
+                orchestrator.power = fake_power
+                orchestrator.tuner.power = fake_power
+                original = orch.build_context_snapshot
+                orch.build_context_snapshot = lambda app=None: context(
+                    app.app_id if app else None,
+                    bool(app.running) if app else False,
+                    "battery",
+                    "handheld",
+                )
+                try:
+                    await orchestrator.set_manual_mode(True)
+                    self.assertTrue(orchestrator.state.manual_enabled)
+                    self.assertEqual(fake_power.applied, [])
+                    self.assertEqual(settings.list_profiles(), [])
+
+                    await orchestrator.set_manual_tdp(18.0)
+                    self.assertEqual(fake_power.applied, [])
+                    self.assertEqual(settings.list_profiles(), [])
+
+                    await orchestrator.update_app_context("123", "Test Game", True)
+                    for _ in range(50):
+                        if orchestrator.state.applied_tdp_w is not None:
+                            break
+                        await asyncio.sleep(0.01)
+
+                    self.assertIn(10.0, fake_power.applied)
+                    profiles = settings.list_profiles()
+                    self.assertEqual(len(profiles), 1)
+                    self.assertEqual(profiles[0]["app_id"], "123")
+                    self.assertFalse(any("unknown" in p.get("key", "") for p in profiles))
                     await orchestrator.stop()
                 finally:
                     orch.build_context_snapshot = original

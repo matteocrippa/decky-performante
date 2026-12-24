@@ -150,6 +150,8 @@ class Orchestrator:
         )
 
     async def _apply_manual(self, ctx: dict, key: str, tdp_w: Optional[float] = None) -> tuple[bool, str, Optional[float]]:
+        if self._is_idle_context(ctx):
+            return False, "No game running; manual TDP paused", None
         cfg = self.settings.get_tuning_config()
         power_source = (ctx.get("power") or {}).get("source", "unknown")
         floor_w, ceiling_w = self.tuner.bounds_for_context(cfg, power_source)
@@ -656,10 +658,12 @@ class Orchestrator:
             self.state.profile_key = None
 
             if enabled:
-                self.state.phase = "applying"
-                self.state.message = "Applying manual TDP override"
-                self._ensure_task()
-                apply_now = True
+                apply_now = not self._is_idle_context(ctx)
+                self.state.phase = "applying" if apply_now else "idle_no_game"
+                self.state.message = "Applying manual TDP override" if apply_now else "Manual mode enabled; waiting for a game"
+                self.state.last_error = None
+                if apply_now:
+                    self._ensure_task()
             else:
                 self.state.applied_tdp_w = None
                 self.state.phase = "applying" if self.state.enabled else "idle"
@@ -697,6 +701,12 @@ class Orchestrator:
             self.settings.update({"manual_tdp_w": tdp})
             if not self.state.manual_enabled:
                 await self._emit_status()
+                return self.status()
+            if self._is_idle_context(ctx):
+                self.state.phase = "idle_no_game"
+                self.state.message = "Manual TDP saved; waiting for a game"
+                self.state.last_error = None
+                await self._emit_status(force=True)
                 return self.status()
             key = self._context_key(ctx)
 
@@ -772,6 +782,7 @@ class Orchestrator:
             if await self._pause_for_battery(ctx):
                 return
             key = self._context_key(ctx)
+            self.telemetry.refresh_if_stale()
             async with self._lock:
                 if not self.state.manual_enabled or self._intent_gen != manual_gen:
                     return
@@ -802,6 +813,7 @@ class Orchestrator:
         app_id = (ctx.get("app") or {}).get("app_id")
         key = profile_key(app_id, power_source, display_mode, target_fps)
 
+        self.telemetry.refresh_if_stale()
         live_adjust = False
         async with self._lock:
             if not self.state.enabled:

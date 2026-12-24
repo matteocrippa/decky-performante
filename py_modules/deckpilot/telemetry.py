@@ -163,19 +163,23 @@ def _has_telemetry_shape(path: Path, fmt: str = "auto") -> bool:
 
 
 def _matching_telemetry_files(directory: Path, fmt: str = "auto") -> list[Path]:
-    candidates = sorted(directory.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
-    candidates += sorted(directory.glob("*.csv"), key=lambda p: p.stat().st_mtime, reverse=True)
-    result = []
-    for candidate in candidates:
-        if candidate.name.endswith("_summary.csv"):
-            continue
-        if fmt == "jsonl" and candidate.suffix.lower() != ".jsonl":
-            continue
-        if fmt == "mangohud_csv" and candidate.suffix.lower() != ".csv":
-            continue
-        if _has_telemetry_shape(candidate, fmt):
-            result.append(candidate)
-    return result
+    candidates: list[Path] = []
+    if fmt in ("auto", "jsonl"):
+        candidates.extend(directory.glob("*.jsonl"))
+    if fmt in ("auto", "mangohud_csv"):
+        candidates.extend(directory.glob("*.csv"))
+
+    def _mtime(path: Path) -> float:
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return -1.0
+
+    candidates.sort(key=_mtime, reverse=True)
+    return [
+        candidate for candidate in candidates
+        if not candidate.name.endswith("_summary.csv") and _has_telemetry_shape(candidate, fmt)
+    ]
 
 
 def discover_telemetry_file(preferred_path: str = "", fmt: str = "auto", stale_seconds: float = 5.0) -> Optional[str]:
@@ -238,7 +242,7 @@ class TelemetryFileReader:
         if self.fmt != "auto":
             self._resolved_fmt = self.fmt
 
-        if self.fmt == "auto":
+        if self.fmt in ("auto", "mangohud_csv"):
             try:
                 with self.path.open("r", encoding="utf-8", errors="replace", newline="") as probe:
                     for _ in range(100):
@@ -248,7 +252,7 @@ class TelemetryFileReader:
                         stripped = line.strip()
                         if not stripped:
                             continue
-                        if stripped.startswith("{"):
+                        if self.fmt == "auto" and stripped.startswith("{"):
                             self._resolved_fmt = "jsonl"
                             break
                         columns = mangohud_columns(stripped)
@@ -358,6 +362,47 @@ class TelemetryProvider:
         }
         return self._status_cache
 
+    def _activate_reader(self, path: str) -> None:
+        if self._reader is not None:
+            self._reader.close()
+        fmt = str(self._config.get("telemetry_format", "auto") or "auto")
+        stale_seconds = float(self._config.get("telemetry_stale_seconds", 5.0) or 5.0)
+        self._reader = TelemetryFileReader(path, fmt, stale_seconds)
+        self.state.available = True
+        self.state.mode = "frametime"
+        self.state.detail = "Validated frametime samples available"
+        self.state.source = "mangohud" if path.lower().endswith(".csv") else "jsonl"
+        self.state.path = path
+        self._invalidate_status_cache()
+
+    def refresh_if_stale(self) -> bool:
+        """Re-run file discovery when the tracked telemetry file is stale/missing.
+
+        MangoHud writes a new file per session; once the tracked file stops
+        updating, switch to the freshest matching file instead of staying pinned
+        to a dead path. Returns True when the active reader changed.
+        """
+        if not bool(self._config.get("telemetry_enabled", False)):
+            return False
+        fmt = str(self._config.get("telemetry_format", "auto") or "auto")
+        stale_seconds = max(1.0, float(self._config.get("telemetry_stale_seconds", 5.0) or 5.0))
+        preferred = str(self._config.get("telemetry_path", "") or "")
+
+        if self._reader is not None:
+            try:
+                if (time.time() - self._reader.path.stat().st_mtime) <= stale_seconds:
+                    return False
+            except OSError:
+                pass
+
+        path = discover_telemetry_file(preferred, fmt, stale_seconds)
+        if not path:
+            return False
+        if self._reader is not None and str(self._reader.path) == path:
+            return False
+        self._activate_reader(path)
+        return True
+
     def probe(self) -> TelemetryState:
         enabled = bool(self._config.get("telemetry_enabled", False))
         fmt = str(self._config.get("telemetry_format", "auto") or "auto")
@@ -374,12 +419,7 @@ class TelemetryProvider:
         else:
             path = discover_telemetry_file(preferred, fmt, stale_seconds)
             if path:
-                self._reader = TelemetryFileReader(path, fmt, stale_seconds)
-                self.state.available = True
-                self.state.mode = "frametime"
-                self.state.detail = "Validated frametime samples available"
-                self.state.source = "mangohud" if path.lower().endswith(".csv") else "jsonl"
-                self.state.path = path
+                self._activate_reader(path)
             else:
                 self._reader = None
                 self.state.available = False
@@ -398,6 +438,10 @@ class TelemetryProvider:
         cancel_check=None,
         record: bool = True,
     ) -> TelemetryWindow:
+        self.refresh_if_stale()
+        if self.state.available and self._reader is not None:
+            await _sleep_interruptible(settle_seconds, cancel_check)
+            self.refresh_if_stale()
         if not self.state.available or self._reader is None:
             window = TelemetryWindow(False, self.state.mode, 0, target_fps=target_fps, source=None)
             if record:
@@ -405,18 +449,21 @@ class TelemetryProvider:
             self._invalidate_status_cache()
             return window
 
-        await _sleep_interruptible(settle_seconds, cancel_check)
         samples: List[TelemetrySample] = []
         start = time.monotonic()
-        source = self.state.source
+        stale_refresh_done = False
         while (time.monotonic() - start) < sample_seconds:
             if cancel_check and cancel_check():
-                window = TelemetryWindow(False, "cancelled", len(samples), target_fps=target_fps, source=source)
+                window = TelemetryWindow(False, "cancelled", len(samples), target_fps=target_fps, source=self.state.source)
                 if record:
                     self.state.push_window(window)
                 self._invalidate_status_cache()
                 return window
             samples.extend(self._reader.read_new())
+            if self._reader.stale_reason and not stale_refresh_done:
+                stale_refresh_done = True
+                if self.refresh_if_stale():
+                    samples.extend(self._reader.read_new())
             await asyncio.sleep(0.2)
 
         fresh: list[float] = []
@@ -426,7 +473,7 @@ class TelemetryProvider:
             if now_ns - sample.mono_ns <= stale_ns:
                 fresh.append(sample.frametime_ms)
         window = analyze_frametimes_ms(fresh, target_fps)
-        window.source = source
+        window.source = self.state.source
         if not window.valid and self._reader.stale_reason:
             window.reason = self._reader.stale_reason
         if record:

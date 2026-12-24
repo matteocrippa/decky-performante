@@ -49,9 +49,8 @@ class Plugin:
 
     async def set_target_fps(self, target_fps: int) -> dict[str, Any]:
         target = int(target_fps)
-        if target not in (30, 40, 45, 50, 60):
-            # Clamp to nearest reasonable bucket.
-            target = min(60, max(30, target))
+        allowed_targets = (30, 40, 45, 50, 60)
+        target = min(allowed_targets, key=lambda bucket: abs(bucket - target))
         if not hasattr(self, "orchestrator") or self.orchestrator is None:
             return {"phase": "uninitialized", "message": "Backend not ready", "target_fps": target}
         decky.logger.info(f"DeckPilot set_target_fps={target}")

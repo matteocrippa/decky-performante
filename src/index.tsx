@@ -145,6 +145,20 @@ const renameProfile = callable<[string, string], OkResult>("rename_profile");
 const applyProfile = callable<[string], OkResult>("apply_profile");
 const updateAppContext = callable<[string | null, string | null, boolean], DeckPilotStatus>("update_app_context");
 
+const HIGH_TDP_CONFIRM_THRESHOLD = 15;
+
+function confirmHighTdp(tdpW: number, onConfirm: () => void, onCancel?: () => void): void {
+  showModal(
+    <ConfirmModal
+      strTitle="Apply high TDP?"
+      strDescription={`${tdpW} W is above the default ${HIGH_TDP_CONFIRM_THRESHOLD} W cap. Continue?`}
+      strOKButtonText="Apply"
+      onOK={onConfirm}
+      onCancel={onCancel}
+    />,
+  );
+}
+
 function fmt(value: unknown): string {
   if (value === null || value === undefined || value === "") return "unknown";
   return String(value);
@@ -230,6 +244,7 @@ function Content() {
   const app = status?.context?.app;
   const display = status?.context?.display;
   const telemetry = status?.telemetry;
+  const hasGame = !!currentGame || !!app?.running;
 
   const telemetryLabel = useMemo(() => {
     if (!telemetry) return "unknown";
@@ -306,17 +321,26 @@ function Content() {
     }
   };
 
+  const applyManualTdp = async (value: number) => {
+    try {
+      setStatus(await setManualTdp(value));
+      await refresh();
+    } catch (e) {
+      console.error("DeckPilot set_manual_tdp failed", e);
+      toaster.toast({ title: "DeckPilot", body: "Failed to apply TDP" });
+    }
+  };
+
   const scheduleManualTdp = (value: number) => {
     setTdpDraft(value);
     if (tdpTimer.current) clearTimeout(tdpTimer.current);
-    tdpTimer.current = setTimeout(async () => {
-      try {
-        setStatus(await setManualTdp(value));
-        await refresh();
-      } catch (e) {
-        console.error("DeckPilot set_manual_tdp failed", e);
-        toaster.toast({ title: "DeckPilot", body: "Failed to apply TDP" });
+    tdpTimer.current = setTimeout(() => {
+      const previous = status?.manual_tdp_w ?? 12;
+      if (value > HIGH_TDP_CONFIRM_THRESHOLD && previous <= HIGH_TDP_CONFIRM_THRESHOLD) {
+        confirmHighTdp(value, () => { void applyManualTdp(value); }, () => setTdpDraft(previous));
+        return;
       }
+      void applyManualTdp(value);
     }, 350);
   };
 
@@ -329,19 +353,12 @@ function Content() {
         <PanelSectionRow>
           <ToggleField
             label="Pin TDP for this game"
-            description="Saved per game, power state, and display mode. Manual mode always wins."
+            description={!hasGame && !status?.manual_enabled ? "Requires a running game." : "Saved per game, power state, and display mode. Manual mode always wins."}
             checked={!!status?.manual_enabled}
-            disabled={busy}
+            disabled={busy || (!status?.manual_enabled && !hasGame)}
             onChange={(value) => {
-              if (value && tdpDraft > 15) {
-                showModal(
-                  <ConfirmModal
-                    strTitle="Apply high TDP?"
-                    strDescription={`${tdpDraft} W is above the default 15 W cap. Continue?`}
-                    strOKButtonText="Apply"
-                    onOK={() => runAction(() => setManualMode(value), "TDP pinned")}
-                  />,
-                );
+              if (value && tdpDraft > HIGH_TDP_CONFIRM_THRESHOLD) {
+                confirmHighTdp(tdpDraft, () => { void runAction(() => setManualMode(value), "TDP pinned"); });
                 return;
               }
               runAction(() => setManualMode(value), value ? "TDP pinned" : "Manual override disabled");
@@ -357,7 +374,7 @@ function Content() {
             step={1}
             showValue={true}
             valueSuffix=" W"
-            disabled={busy || !status?.manual_enabled}
+            disabled={busy || !status?.manual_enabled || !hasGame}
             onChange={scheduleManualTdp}
           />
         </PanelSectionRow>
