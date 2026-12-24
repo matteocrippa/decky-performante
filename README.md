@@ -72,7 +72,7 @@ pnpm test
 pnpm run build
 ```
 
-`pnpm test` runs Python unit tests and TypeScript typecheck. `pnpm run build` produces `dist/index.js`. `pnpm run package` builds a Decky-ready `out/deckpilot.zip` (requires `zip`).
+`pnpm test` runs Python unit tests and TypeScript typecheck. `pnpm run build` produces `dist/index.js`. `pnpm run package` builds a Decky-ready `out/deckpilot.zip` with `plugin.json` at the archive root (requires `zip`). Pushing a `v*` tag runs the release workflow and attaches that zip to a GitHub release.
 
 Package/install the plugin folder with Decky Loader using the normal structure (`plugin.json`, `package.json`, `dist/`, `main.py`, `py_modules/`, `LICENSE`, `README.md`).
 

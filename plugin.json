@@ -14,6 +14,6 @@
       "steam-deck"
     ],
     "description": "Automatic power and performance orchestration per game and power state.",
-    "image": "https://opengraph.githubassets.com/1/matteocrippa/decky-performante"
+    "image": "https://raw.githubusercontent.com/matteocrippa/decky-performante/main/assets/banner.png"
   }
 }

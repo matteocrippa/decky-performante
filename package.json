@@ -7,7 +7,7 @@
     "build": "rollup -c",
     "watch": "rollup -c -w",
     "test": "python3 -m unittest discover -s tests -v && tsc --noEmit",
-    "package": "pnpm run build && rm -rf out && mkdir -p out/deckpilot && cp -R dist plugin.json package.json main.py py_modules LICENSE README.md out/deckpilot/ && find out/deckpilot -name '__pycache__' -type d -prune -exec rm -rf {} + && find out/deckpilot -name '*.pyc' -delete && cd out && zip -r deckpilot.zip deckpilot"
+    "package": "pnpm run build && rm -rf out && mkdir -p out/deckpilot && cp -R dist plugin.json package.json main.py py_modules LICENSE README.md out/deckpilot/ && find out/deckpilot -name '__pycache__' -type d -prune -exec rm -rf {} + && find out/deckpilot -name '*.pyc' -delete && cd out/deckpilot && zip -r ../deckpilot.zip ."
   },
   "repository": {
     "type": "git",

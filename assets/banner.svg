@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="1" stop-color="#14243b"/>
+    </linearGradient>
+    <linearGradient id="bolt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd43b"/>
+      <stop offset="1" stop-color="#f08c00"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <circle cx="170" cy="320" r="92" fill="#0f1a2b" stroke="#1e3454" stroke-width="4"/>
+  <path d="M178 214 L118 330 L160 330 L150 424 L232 300 L186 300 Z" fill="url(#bolt)"/>
+  <g font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="304" y="308" font-size="96" font-weight="700" fill="#f5f8ff">DeckPilot</text>
+    <text x="308" y="370" font-size="34" fill="#9fb3cc">Automatic power &amp; performance orchestration</text>
+    <text x="308" y="416" font-size="34" fill="#9fb3cc">for Steam Deck</text>
+    <g font-size="24" fill="#dbe7f5">
+      <rect x="304" y="470" width="214" height="46" rx="23" fill="#13294a"/>
+      <text x="330" y="501">TDP auto-tune</text>
+      <rect x="534" y="470" width="290" height="46" rx="23" fill="#13294a"/>
+      <text x="560" y="501">MangoHud telemetry</text>
+      <rect x="840" y="470" width="278" height="46" rx="23" fill="#13294a"/>
+      <text x="866" y="501">Per-game profiles</text>
+    </g>
+  </g>
+</svg>

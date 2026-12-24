@@ -21,4 +21,5 @@ jobs:
           python-version: "3.11"
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
-      - run: pnpm run build
+      - run: pnpm run package
+      - run: unzip -l out/deckpilot.zip | grep -q ' plugin.json'
