@@ -306,6 +306,50 @@ class TunerSearchTests(unittest.TestCase):
         self.assertGreaterEqual(result.applied_tdp_w, 8.0)
         self.assertLess(result.applied_tdp_w, 9.0)
 
+    def test_warm_start_awaits_bounded_search_in_auto_mode(self):
+        class FakeTelemetry:
+            state = type("S", (), {"available": True, "mode": "frametime"})()
+
+            def status(self):
+                return {}
+
+            def refresh_if_stale(self):
+                return False
+
+            async def sample_window(self, *args, **kwargs):
+                from deckpilot.telemetry import TelemetryWindow
+
+                tdp = fake_power.last_applied
+                ok = tdp >= 8.0
+                return TelemetryWindow(True, "ok", 40, target_fps=40, target_met=ok, stable_headroom=ok)
+
+        class FakePower:
+            last_applied = 15.0
+
+            def apply_tdp(self, tdp_w, floor_w=4, ceiling_w=15):
+                self.last_applied = tdp_w
+                fake_power.last_applied = tdp_w
+                return PowerApplyResult(True, tdp_w, "fake", "ok")
+
+        from deckpilot.tuning import Tuner
+
+        fake_power = FakePower()
+        tuner = Tuner(fake_power, FakeTelemetry())
+        result = asyncio.run(tuner.warm_start_or_tune(
+            app_id="123",
+            power_source="battery",
+            display_mode="handheld",
+            target_fps=40,
+            settings={"floor_tdp_w": 4.0, "battery_ceiling_tdp_w": 15.0, "aggressiveness": "balanced"},
+            cached_profile=None,
+            cancel_check=lambda: False,
+            emit_progress=lambda payload: None,
+        ))
+        self.assertTrue(result.ok)
+        self.assertEqual(result.status, "verified")
+        self.assertGreaterEqual(result.applied_tdp_w, 8.0)
+        self.assertLess(result.applied_tdp_w, 9.0)
+
 
 class SettingsTests(unittest.TestCase):
     def test_migration_clamps_and_coerces(self):

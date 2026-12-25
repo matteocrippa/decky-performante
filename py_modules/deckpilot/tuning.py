@@ -144,7 +144,7 @@ class Tuner:
             )
 
         # If a future validated telemetry source is present, run a bounded downward search.
-        return self._bounded_search(
+        return await self._bounded_search(
             key=key,
             target_fps=target,
             floor_w=floor_w,
